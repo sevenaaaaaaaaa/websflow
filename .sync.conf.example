@@ -1,5 +1,7 @@
 # 复制为 .sync.conf(已 gitignore)后按需修改;scripts/sync.sh 会 source 它
 SERVER=nownexts                       # ssh 别名或 user@host
 SPATH=/www/wwwroot/websflow           # 服务器部署路径
-PM2_NAME=websflow-api                 # pm2 进程名
+PM2_NAME=websflow-api                 # pm2 进程名(未设置 DOCKER_CONTAINER 时使用)
+# DOCKER_CONTAINER=openflow-websflow  # Docker 容器名(设置后改用 docker restart)
+# OPS_PATH=/www/ops/websflow          # 服务器上 ops/ 的落点(Web 根之外)
 # HEALTH_URL=http://127.0.0.1:3001/api/health

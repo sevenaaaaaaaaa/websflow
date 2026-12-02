@@ -30,12 +30,13 @@ CONF=".sync.conf"
 SERVER="${SERVER:-nownexts}"                     # ssh 别名或 user@host
 SPATH="${SPATH:-/www/wwwroot/websflow}"
 PM2_NAME="${PM2_NAME:-websflow-api}"
+DOCKER_CONTAINER="${DOCKER_CONTAINER:-}"         # 非空时改用 docker restart
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3001/api/health}"
 
 # 运行时文件 + 噪音:任何方向都不动
 EXCL=(--exclude=.git --exclude=.gitignore --exclude=node_modules --exclude=.DS_Store
       --exclude=.preview --exclude=.mimosa --exclude=.video_agent --exclude=data --exclude='*.db' --exclude='*.db.journal'
-      --exclude='*-config.json' --exclude='*.log' --exclude='*.bak*' --exclude=.sync.conf
+      --exclude='*-config.json' --exclude='*.log' --exclude='*.bak*' --exclude='.npm-installed' --exclude=.sync.conf
       --exclude=CLAUDE.md --exclude=AGENTS.md --exclude='.sync.conf.example' --exclude='.env*' --exclude=.gitleaksignore
       --exclude=/ops/)   # ops/ = tool-usage workspace, synced separately outside the web root (see do_ops)
 OPS_PATH="${OPS_PATH:-/www/ops/websflow}"        # 服务器上 ops/ 的落点(Web 根之外)
@@ -75,10 +76,17 @@ needs_restart() {  # 只有「内容变化(checksum 或 size 变)且落在 api/�
 }
 
 restart_node() {
-  say "=== 重启 node 进程($PM2_NAME) ==="
-  ${SSH[@]} "pm2 restart $PM2_NAME --update-env >/dev/null 2>&1; sleep 4; pm2 list | grep $PM2_NAME | grep -o online || echo 'NOT-ONLINE'"
-  say "=== 健康检查 ==="
-  ${SSH[@]} "curl -sS -m 10 -o /dev/null -w 'health=%{http_code}\n' $HEALTH_URL" || say "  健康检查失败,请查看 pm2 logs $PM2_NAME"
+  if [ -n "$DOCKER_CONTAINER" ]; then
+    say "=== 重启 Docker 容器($DOCKER_CONTAINER) ==="
+    ${SSH[@]} "docker restart $DOCKER_CONTAINER >/dev/null && sleep 4 && docker inspect -f 'running={{.State.Running}} status={{.State.Status}}' $DOCKER_CONTAINER"
+    say "=== 健康检查 ==="
+    ${SSH[@]} "curl -sS -m 10 -o /dev/null -w 'health=%{http_code}\n' $HEALTH_URL" || say "  健康检查失败,请查看 docker logs --tail 50 $DOCKER_CONTAINER"
+  else
+    say "=== 重启 node 进程($PM2_NAME) ==="
+    ${SSH[@]} "pm2 restart $PM2_NAME --update-env >/dev/null 2>&1; sleep 4; pm2 list | grep $PM2_NAME | grep -o online || echo 'NOT-ONLINE'"
+    say "=== 健康检查 ==="
+    ${SSH[@]} "curl -sS -m 10 -o /dev/null -w 'health=%{http_code}\n' $HEALTH_URL" || say "  健康检查失败,请查看 pm2 logs $PM2_NAME"
+  fi
 }
 
 GITLEAKS="${GITLEAKS:-$HOME/.local/bin/gitleaks}"

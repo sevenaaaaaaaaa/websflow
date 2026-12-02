@@ -51,10 +51,10 @@ node scripts/gen-module-docs.js > /tmp/modules.md
 
 ## 部署方式
 
-- 线上：自有服务器，ssh 别名 `nownexts`，路径 `/www/wwwroot/websflow`，pm2 进程名 `websflow-api`（Node 监听 3001，宝塔/Apache 反代 `/webflow/`）。在线地址 `https://nownexts.com/webflow/`
+- 线上：自有 NAS（飞牛 fnOS），ssh 别名 `nas`（Tailscale 直连），路径 `/www/wwwroot/websflow`（软链至 `/vol1/docker/openflow/www/websflow`），Docker 容器名 `openflow-websflow`（`node:22-alpine`，host 网络监听 3001）。在线地址 `https://nownexts.com/webflow/`
 - **双轨同步，唯一入口 `scripts/sync.sh`**：
   - GitHub 轨（公开仓库）：只推干净代码。`.gitignore` 挡住密钥/运行时数据（`api/*-config.json` 中的 payflow/notify/mail、`*.db`、`data/`、`.sync.conf`、`.env*`），提交前 gitleaks 扫描暂存区，发现泄漏即中止；只推 `main`
-  - 服务器轨：rsync 工作区（不带 --delete，排除 `*-config.json`/`*.db*`/`*.log`/`data/` 等服务器运行时文件），写入前预演并需人工确认；改动涉及 `api/` 时自动 `pm2 restart` + 健康检查 `/api/health`
+  - 服务器轨：rsync 工作区（不带 --delete，排除 `*-config.json`/`*.db*`/`*.log`/`data/` 等服务器运行时文件），写入前预演并需人工确认；改动涉及 `api/` 时自动重启服务（配置 `DOCKER_CONTAINER` 时执行 `docker restart`，否则 `pm2 restart`）+ 健康检查 `/api/health`
   - 主机配置读自 `.sync.conf`（gitignored，模板 `.sync.conf.example`）
   - 本地 `.git/hooks/pre-commit` 跑 gitleaks（不入库，新 clone 需自行安装）
 
@@ -78,9 +78,9 @@ WebsFlow 既是在开发的产品，也是每天在用的工具。两类产物�
 | 类别 | 例子 | 放哪 | GitHub | 服务器 |
 |---|---|---|---|---|
 | 开发工具（产品代码） | `api/`、`js/`、`css/`、`mcp/`、`scripts/` 等 | 原目录 | ✅ | ✅（Web 根 `/www/wwwroot/websflow`） |
-| 使用工具的产物 | 运营/SEO 批处理脚本、批次文件、一次性修复脚本、导出数据 | **`ops/`** | ❌ | ✅ 仅 `/www/ops/websflow/`（Web 根之外，只增不删） |
+| 使用工具的产物 | 运营/SEO 批处理脚本、批次文件、一次性修复脚本、导出数据 | **`ops/`** | ❌ | ✅ 仅 `$OPS_PATH`（默认 `/www/ops/websflow/`，NAS 为 `/vol1/docker/openflow/ops/websflow/`，Web 根之外，只增不删） |
 
-- `/ops/` 已 gitignore，且被排除在 Web 根 rsync 之外；`scripts/sync.sh` 单独用 `rsync --update` 把它送到 `/www/ops/websflow/`（先预演、确认后写入，`--dry-run` 只预览）。
+- `/ops/` 已 gitignore，且被排除在 Web 根 rsync 之外；`scripts/sync.sh` 单独用 `rsync --update` 把它送到 `$OPS_PATH`（先预演、确认后写入，`--dry-run` 只预览）。
 - 拿不准时按第二类处理（放 `ops/`，不进 GitHub），再问用户。
 
 ## 注意事项
