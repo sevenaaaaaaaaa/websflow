@@ -25,3 +25,7 @@ data/
 # Tool-usage workspace (scripts/batches/data made while *using* WebsFlow).
 # Never on GitHub; scripts/sync.sh pushes it to the server at /www/ops/websflow/ (outside the web root).
 /ops/
+
+# Local AI tool artifacts
+.mimosa/
+.video_agent/

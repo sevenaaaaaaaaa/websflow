@@ -34,7 +34,7 @@ HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3001/api/health}"
 
 # 运行时文件 + 噪音:任何方向都不动
 EXCL=(--exclude=.git --exclude=.gitignore --exclude=node_modules --exclude=.DS_Store
-      --exclude=.preview --exclude=data --exclude='*.db' --exclude='*.db.journal'
+      --exclude=.preview --exclude=.mimosa --exclude=.video_agent --exclude=data --exclude='*.db' --exclude='*.db.journal'
       --exclude='*-config.json' --exclude='*.log' --exclude='*.bak*' --exclude=.sync.conf
       --exclude=CLAUDE.md --exclude=AGENTS.md --exclude='.sync.conf.example' --exclude='.env*' --exclude=.gitleaksignore
       --exclude=/ops/)   # ops/ = tool-usage workspace, synced separately outside the web root (see do_ops)

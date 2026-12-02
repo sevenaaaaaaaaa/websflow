@@ -2,6 +2,9 @@
 .git
 .sync.conf
 .preview
+.mimosa
+.video_agent
+ops
 data
 docs
 scripts
