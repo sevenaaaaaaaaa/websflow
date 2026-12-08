@@ -5,6 +5,33 @@
 
 const jwt = require('jsonwebtoken');
 const db = require('./db');
+const openflowSdk = require('./lib/openflow-sdk');
+
+// OpenFlow Platform v3 ForwardAuth 解析（Caddy /svc/websflow/* 网关透传签名身份头）
+function resolveForwardAuthUser(req) {
+  const secret = (process.env.OPENFLOW_BRIDGE_SECRET || process.env.OF_BRIDGE_SECRET || '').trim();
+  if (!secret) return null;
+  const actor = openflowSdk.verifyActorHeaders(req.headers || {}, secret);
+  if (!actor) return null;
+  req.openflowActor = actor;
+  let user = null;
+  if (actor.email && typeof db.findUserByEmail === 'function') {
+    try { user = db.findUserByEmail(actor.email); } catch (_) { user = null; }
+  }
+  if (!user) {
+    user = {
+      id: actor.actorId || `of_${actor.email || 'admin'}`,
+      username: actor.email ? actor.email.split('@')[0] : (actor.actorId || 'openflow'),
+      email: actor.email || '',
+      is_admin: actor.isAdmin ? 1 : 0,
+      tenant: actor.tenant,
+      auth_source: 'openflow_forward_auth',
+    };
+  } else if (actor.isAdmin && !user.is_admin) {
+    user = Object.assign({}, user, { is_admin: 1, tenant: actor.tenant, auth_source: 'openflow_forward_auth' });
+  }
+  return user;
+}
 
 // JWT 密钥（生产环境应使用环境变量）
 const JWT_SECRET = process.env.JWT_SECRET || 'websflow-secret-key-2026';
@@ -40,8 +67,14 @@ function apiKeyAuth(req, res, next) {
   next();
 }
 
-// 认证中间件
+// 认证中间件（优先识别 OpenFlow ForwardAuth 签名头，未命中则走原生 JWT）
 function authMiddleware(req, res, next) {
+  const faUser = resolveForwardAuthUser(req);
+  if (faUser) {
+    req.user = faUser;
+    return next();
+  }
+
   const authHeader = req.headers.authorization;
   
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -67,6 +100,12 @@ function authMiddleware(req, res, next) {
 
 // 可选认证中间件（不强制要求登录）
 function optionalAuth(req, res, next) {
+  const faUser = resolveForwardAuthUser(req);
+  if (faUser) {
+    req.user = faUser;
+    return next();
+  }
+
   const authHeader = req.headers.authorization;
   
   if (authHeader && authHeader.startsWith('Bearer ')) {
@@ -99,5 +138,6 @@ module.exports = {
   verifyToken,
   authMiddleware,
   optionalAuth,
+  resolveForwardAuthUser,
   JWT_SECRET,
 };

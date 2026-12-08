@@ -7,12 +7,14 @@
  * 输出校验:非白名单类型丢弃、props 与默认值合并、非法项剔除
  * ============================================================ */
 
+const http = require('http');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const { loadWF, FRONT } = require('./wf');
 const usage = require('./usage');
 const budget = require('./budget');
+const openflowSdk = require('./openflow-sdk');
 
 // ---------- 场景上下文(后台调度在跑后台任务时设置,决定预算熔断行为) ----------
 let sceneContext = 'chat';
@@ -49,6 +51,18 @@ const DEFAULT_PROVIDER = {
 };
 
 function loadProvider() {
+  // 优先走 OpenFlow Platform v3 统一 AI Gateway（配置 OPENFLOW_AI_PROXY_URL / OPENFLOW_BASE_URL + BRIDGE_SECRET 时自动生效）
+  const proxy = openflowSdk.resolveAiProxyConfig('websflow-builder');
+  if (proxy) {
+    return {
+      api_url: proxy.url,
+      endpoint: proxy.url,
+      model: process.env.WEBSFLOW_AI_MODEL || DEFAULT_PROVIDER.model,
+      api_key: proxy.token,
+      extraHeaders: proxy.headers,
+      source: 'openflow-ai-proxy',
+    };
+  }
   for (const p of CONFIG_PATHS) {
     try {
       if (!fs.existsSync(p)) continue;
@@ -73,15 +87,16 @@ function loadProvider() {
   return Object.assign({ source: 'fallback' }, DEFAULT_PROVIDER);
 }
 
-// ---------- HTTPS 请求(Node 16 无全局 fetch) ----------
+// ---------- HTTP/HTTPS 请求（同时支持 OpenFlow 内网 http:// AI Gateway 与公网 https:// 供应商） ----------
 function httpsPostJSON(url, headers, body, timeoutMs) {
   return new Promise((resolve, reject) => {
     let u;
     try { u = new URL(url); } catch (e) { return reject(new Error('AI 接口地址无效')); }
     const data = JSON.stringify(body);
-    const req = https.request({
+    const mod = u.protocol === 'http:' ? http : https;
+    const req = mod.request({
       hostname: u.hostname,
-      port: u.port || 443,
+      port: u.port || (u.protocol === 'http:' ? 80 : 443),
       path: u.pathname + u.search,
       method: 'POST',
       headers: Object.assign({ 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) }, headers),
@@ -95,6 +110,12 @@ function httpsPostJSON(url, headers, body, timeoutMs) {
     req.write(data);
     req.end();
   });
+}
+
+function postChat(provider, body, timeoutMs) {
+  const endpoint = provider.endpoint || (provider.api_url + '/chat/completions');
+  const headers = Object.assign({ Authorization: 'Bearer ' + provider.api_key }, provider.extraHeaders || {});
+  return httpsPostJSON(endpoint, headers, body, timeoutMs);
 }
 
 // ---------- 从 schema 派生模块白名单与字段说明 ----------
@@ -188,17 +209,13 @@ async function generatePage(userId, prompt, mode) {
   const msgs = buildMessages(prompt, mode);
   gateBefore(userId, scene, provider.model, JSON.stringify(msgs).length, 4000);
 
-  const res = await httpsPostJSON(
-    provider.api_url + '/chat/completions',
-    { Authorization: 'Bearer ' + provider.api_key },
-    {
-      model: provider.model,
-      messages: msgs,
-      temperature: 0.8,
-      max_tokens: 4000,
-      response_format: { type: 'json_object' },
-    }
-  );
+  const res = await postChat(provider, {
+    model: provider.model,
+    messages: msgs,
+    temperature: 0.8,
+    max_tokens: 4000,
+    response_format: { type: 'json_object' },
+  });
 
   if (res.status !== 200) {
     let msg = 'AI 接口错误(HTTP ' + res.status + ')';
@@ -259,17 +276,13 @@ async function copilot(userId, message, mode, blocks, selectedId) {
   const msgs = buildCopilotMessages(message, mode, blocks, selectedId);
   gateBefore(userId, scene, provider.model, JSON.stringify(msgs).length, 1500);
 
-  const res = await httpsPostJSON(
-    provider.api_url + '/chat/completions',
-    { Authorization: 'Bearer ' + provider.api_key },
-    {
-      model: provider.model,
-      messages: msgs,
-      temperature: 0.7,
-      max_tokens: 1500,
-      response_format: { type: 'json_object' },
-    }
-  );
+  const res = await postChat(provider, {
+    model: provider.model,
+    messages: msgs,
+    temperature: 0.7,
+    max_tokens: 1500,
+    response_format: { type: 'json_object' },
+  });
   if (res.status !== 200) throw new Error('AI 接口错误(HTTP ' + res.status + ')');
   const data = JSON.parse(res.text);
   const content = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
@@ -313,11 +326,12 @@ async function chatOnce(messages, opts) {
   const provider = loadProvider();
   if (!provider.api_key) throw new Error('未配置 AI 供应商密钥');
   gateBefore(opts.userId, opts.scene, provider.model, JSON.stringify(messages).length, opts.maxTokens || 1200);
-  const res = await httpsPostJSON(
-    provider.api_url + '/chat/completions',
-    { Authorization: 'Bearer ' + provider.api_key },
-    { model: provider.model, messages, temperature: opts.temperature != null ? opts.temperature : 0.6, max_tokens: opts.maxTokens || 1200 }
-  );
+  const res = await postChat(provider, {
+    model: provider.model,
+    messages,
+    temperature: opts.temperature != null ? opts.temperature : 0.6,
+    max_tokens: opts.maxTokens || 1200,
+  });
   if (res.status !== 200) throw new Error('AI 接口错误(HTTP ' + res.status + ')');
   const data = JSON.parse(res.text);
   trackAfter(opts.userId, opts.scene, 'chat', provider.model, data);
@@ -397,17 +411,13 @@ async function patchOps(userId, opts) {
     { role: "user", content: String((opts && opts.instruction) || "").slice(0, 900) || "帮我提升这个页面的转化率" },
   ];
   gateBefore(userId, scene, provider.model, JSON.stringify(msgs).length, 1600);
-  const res = await httpsPostJSON(
-    provider.api_url + "/chat/completions",
-    { Authorization: "Bearer " + provider.api_key },
-    {
-      model: provider.model,
-      messages: msgs,
-      temperature: 0.6,
-      max_tokens: 1600,
-      response_format: { type: "json_object" },
-    }
-  );
+  const res = await postChat(provider, {
+    model: provider.model,
+    messages: msgs,
+    temperature: 0.6,
+    max_tokens: 1600,
+    response_format: { type: "json_object" },
+  });
   const data = JSON.parse(res.text);
   trackAfter(userId, scene, "patch", provider.model, data);
   const content = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
